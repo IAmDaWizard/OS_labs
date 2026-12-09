@@ -2,7 +2,7 @@
 
 A collection of laboratory works for the **Operating Systems** course.
 
-This repository contains practical assignments focused on operating system concepts, process management, inter-process communication, system calls, software diagnostics, multithreading, synchronization, and parallel computing.
+This repository contains practical assignments focused on operating system concepts, process management, inter-process communication, system calls, software diagnostics, multithreading, synchronization, parallel computing, dynamic libraries, and runtime linking.
 
 The laboratory works include low-level programming assignments implemented primarily in **C** using POSIX interfaces, as well as practical operating system analysis using diagnostic tools.
 
@@ -39,6 +39,13 @@ OS_labs/
 │   ├── CMakeLists.txt
 │   └── README.md
 │
+├── lab_05/
+│   ├── include/
+│   ├── src/
+│   ├── .gitignore
+│   ├── CMakeLists.txt
+│   └── README.md
+│
 ├── .gitignore
 ├── CMakeLists.txt
 ├── LICENSE
@@ -57,6 +64,7 @@ The exact internal structure may differ between laboratory works depending on th
 | [Lab 02](./lab_02/) | System Call Profiling | Completed |
 | [Lab 03](./lab_03/) | Multithreaded Matrix Multiplication | Completed |
 | [Lab 04](./lab_04/) | Memory-Mapped Files and Semaphores | Completed |
+| [Lab 05](./lab_05/) | Dynamic Libraries and Runtime Linking | Completed |
 
 The list will be updated as new laboratory works are completed.
 
@@ -367,7 +375,7 @@ The program demonstrates strong performance improvement for relatively small thr
 For example:
 
 ```text
-1 worker  -> 25.383677 s
+1 worker   -> 25.383677 s
 10 workers -> 4.605120 s
 ```
 
@@ -538,15 +546,312 @@ More information about the implementation, shared structure, synchronization pro
 
 ---
 
+## Lab 05 — Dynamic Libraries and Runtime Linking
+
+The fifth laboratory work focuses on **dynamic libraries, dynamic linking, symbol resolution, and runtime implementation switching** using the POSIX dynamic loading API.
+
+The assignment implements Variant 6, which requires two dynamic libraries providing different implementations of the same function contracts.
+
+Two separate programs demonstrate different approaches to using dynamic libraries:
+
+- implicit dynamic linking with dependencies established at build time;
+- explicit dynamic loading and symbol resolution during program execution.
+
+### Function Contracts
+
+Both libraries implement the same public interface defined in `contracts.h`:
+
+```c
+float SinIntegral(float A, float B, float e);
+float Square(float A, float B);
+```
+
+The function signatures remain identical across both libraries, while their implementations differ.
+
+| Function | Library 1 | Library 2 |
+|---|---|---|
+| `SinIntegral()` | Left rectangle method | Trapezoidal method |
+| `Square()` | Rectangle area | Right triangle area |
+
+This separation between interface and implementation allows the application to use interchangeable implementations without changing its function calls.
+
+### Numerical Integration
+
+The `SinIntegral()` function calculates an approximation of the definite integral of `sin(x)` over the interval `[A, B]` using the specified integration step `e`.
+
+The first library implements the left rectangle method:
+
+```text
+S ≈ Σ sin(xᵢ) × hᵢ
+```
+
+The second library implements the trapezoidal method:
+
+```text
+S ≈ Σ (sin(xᵢ) + sin(xᵢ₊₁)) × hᵢ / 2
+```
+
+Both implementations adjust the final integration step to avoid exceeding the upper integration bound.
+
+For sufficiently smooth functions and a uniform integration step, the methods have different approximation error orders:
+
+| Method | Error Order |
+|---|---|
+| Left rectangle method | O(h) |
+| Trapezoidal method | O(h²) |
+
+The trapezoidal method generally provides higher accuracy for sufficiently small integration steps.
+
+### Geometric Area Calculation
+
+The first library calculates the area of a rectangle:
+
+```text
+S = A × B
+```
+
+The second library calculates the area of a right triangle:
+
+```text
+S = A × B / 2
+```
+
+Both implementations expose the same function signature, allowing the application to switch between geometric calculations without changing its interface.
+
+### Dynamic Libraries
+
+The libraries are created using CMake:
+
+```cmake
+add_library(contract1 SHARED src/contract1.c)
+add_library(contract2 SHARED src/contract2.c)
+```
+
+The resulting library files depend on the operating system.
+
+| Platform | Library 1 | Library 2 |
+|---|---|---|
+| macOS | `libcontract1.dylib` | `libcontract2.dylib` |
+| Linux | `libcontract1.so` | `libcontract2.so` |
+
+Unlike static libraries, dynamic libraries are not incorporated into the executable as ordinary statically linked object code.
+
+Instead, the dynamic loader maps the required libraries into the virtual address space of the process.
+
+### Program 1 — Implicit Dynamic Linking
+
+The first program is linked against `contract1` at build time using CMake:
+
+```cmake
+target_link_libraries(lab05_main1 PRIVATE contract1)
+```
+
+The application calls the library functions directly:
+
+```c
+SinIntegral(A, B, e);
+Square(A, B);
+```
+
+The linker records the dynamic library dependency in the executable.
+
+When the application starts, the dynamic loader automatically loads the required library.
+
+```text
+Source code
+     |
+     v
+Compilation
+     |
+     v
+Linking against contract1
+     |
+     v
+Executable
+     |
+     v
+Program startup
+     |
+     v
+Automatic library loading
+     |
+     v
+Function execution
+```
+
+The application does not explicitly manage library handles or resolve function addresses.
+
+### Program 2 — Explicit Dynamic Loading
+
+The second program loads dynamic libraries during execution using functions declared in:
+
+```c
+#include <dlfcn.h>
+```
+
+The following POSIX functions are used:
+
+| Function | Purpose |
+|---|---|
+| `dlopen()` | Load a dynamic library and obtain its handle |
+| `dlsym()` | Retrieve the address of a symbol |
+| `dlclose()` | Release a dynamic library handle |
+| `dlerror()` | Retrieve dynamic loading error information |
+
+The library is opened using:
+
+```c
+dlopen(path, RTLD_NOW)
+```
+
+The `RTLD_NOW` flag requests immediate resolution of undefined symbols required by the loaded library.
+
+Function addresses are retrieved using:
+
+```c
+dlsym(handle, "SinIntegral")
+dlsym(handle, "Square")
+```
+
+The retrieved addresses are stored in function pointers:
+
+```c
+static float (*integral)(float, float, float);
+static float (*square)(float, float);
+```
+
+The application subsequently invokes the selected implementations through these pointers.
+
+```text
+Program startup
+       |
+       v
+dlopen()
+       |
+       v
+dlsym()
+       |
+       v
+Function pointers
+       |
+       v
+Function execution
+       |
+       v
+dlclose()
+```
+
+Unlike the first program, the second program does not have a build-time dependency on either of the two implementation libraries.
+
+### Runtime Implementation Switching
+
+The second program supports switching between libraries without recompilation or restarting the process.
+
+When the switching command is received, the application:
+
+1. releases the current library handle using `dlclose()`;
+2. selects the alternative implementation;
+3. loads the selected library using `dlopen()`;
+4. retrieves new function addresses using `dlsym()`;
+5. continues execution using the new implementation.
+
+The current library index is updated using:
+
+```c
+current = 1 - current;
+```
+
+This alternates between the two implementations:
+
+```text
+contract1 <----> contract2
+```
+
+The application uses relative library paths and selects the appropriate library extension through conditional compilation.
+
+### User Interface
+
+Both programs receive commands through standard input.
+
+| Command | Description |
+|---|---|
+| `0` | Switch the current library (Program 2 only) |
+| `1 A B e` | Calculate the definite integral of `sin(x)` |
+| `2 A B` | Calculate the area of a geometric figure |
+
+The programs terminate when the end of the input stream is reached.
+
+### Runtime Switching Experiment
+
+The second program was executed with the following sequence of commands:
+
+```text
+2 4 5
+20.000000
+0
+Switched to library 2
+2 4 5
+10.000000
+0
+Switched to library 1
+2 4 5
+20.000000
+```
+
+The results demonstrate that the same function call produces different results depending on the currently loaded implementation.
+
+The application remains active throughout the experiment, and no recompilation or process restart is required.
+
+### Comparison of Dynamic Linking Approaches
+
+| Feature | Implicit Dynamic Linking | Explicit Dynamic Loading |
+|---|---|---|
+| Dependency established | Build time | Runtime |
+| Library loading | Automatic | Application-controlled |
+| Symbol resolution | Automatic | Explicit |
+| Function invocation | Direct calls | Function pointers |
+| Runtime implementation switching | Not implemented | Supported |
+| Implementation complexity | Low | Higher |
+| Flexibility | Limited | High |
+| Loading error handling | Primarily handled by the loader | Handled by the application |
+| Plugin architecture support | Limited | High |
+
+Implicit dynamic linking is suitable for applications with predefined library dependencies.
+
+Explicit dynamic loading provides greater flexibility and is particularly useful for plugin architectures, optional modules, and interchangeable implementations.
+
+The laboratory work covers:
+
+- creating shared libraries;
+- defining common function contracts;
+- separating interfaces from implementations;
+- implicit dynamic linking;
+- explicit dynamic library loading;
+- working with dynamic library handles;
+- runtime symbol resolution;
+- function pointers;
+- runtime implementation switching;
+- dynamic library reference management;
+- dynamic loading error handling;
+- cross-platform library naming;
+- relative library paths;
+- comparing different dynamic linking approaches.
+
+More information about the implementation, function contracts, numerical methods, dynamic loading, building, running, and runtime switching can be found in the [Lab 05 README](./lab_05/README.md).
+
+---
+
 ## Technologies and Tools
 
 The laboratory works use:
 
-- **C**
+- **C (C17)**
 - **POSIX API**
 - **POSIX Threads (`pthread`)**
 - **POSIX named semaphores**
 - **Memory-mapped files (`mmap`)**
+- **POSIX Dynamic Loading API (`dlfcn.h`)**
+- **Dynamic libraries (`.so`, `.dylib`)**
 - **Linux**
 - **macOS**
 - **GCC / Clang**
@@ -570,6 +875,14 @@ A standard CMake build can be performed using:
 ```bash
 cmake -S . -B build
 cmake --build build
+```
+
+Individual laboratory targets can also be built separately.
+
+For example, to build both programs and their required dynamic libraries from Lab 05:
+
+```bash
+cmake --build build --target lab05_main1 lab05_main2
 ```
 
 Individual programs can also be compiled directly using GCC or Clang.
@@ -626,6 +939,16 @@ The main goals of this repository are to:
 - analyze speedup and parallel efficiency;
 - understand thread-management overhead;
 - investigate CPU oversubscription;
+- understand the differences between static and dynamic libraries;
+- create and use shared libraries;
+- understand compilation, linking, and dynamic loading;
+- separate public interfaces from implementation details;
+- resolve library symbols during program execution;
+- work with function pointers;
+- manage dynamic library lifetimes;
+- implement runtime switching between interchangeable library implementations;
+- compare implicit dynamic linking and explicit dynamic loading;
+- understand the fundamentals of plugin-based software architectures;
 - gain experience with operating system diagnostic tools;
 - develop reliable error handling;
 - improve low-level programming, debugging, and performance-analysis skills.
