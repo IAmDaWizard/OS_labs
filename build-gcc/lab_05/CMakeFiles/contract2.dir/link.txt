@@ -1,1 +1,0 @@
-/opt/homebrew/bin/gcc-14  -arch arm64 -dynamiclib -Wl,-headerpad_max_install_names -o libcontract2.dylib -install_name @rpath/libcontract2.dylib CMakeFiles/contract2.dir/src/contract2.c.o  -lm

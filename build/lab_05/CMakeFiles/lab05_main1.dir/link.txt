@@ -1,1 +1,0 @@
-/usr/bin/cc  -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/lab05_main1.dir/src/main1.c.o -o lab05_main1  -Wl,-rpath,/Users/aleksandr/Desktop/OS_labs/build/lab_05 libcontract1.dylib

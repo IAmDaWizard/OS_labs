@@ -1,1 +1,0 @@
-/usr/bin/cc  -arch arm64 -dynamiclib -Wl,-headerpad_max_install_names -o libcontract1.dylib -install_name @rpath/libcontract1.dylib CMakeFiles/contract1.dir/src/contract1.c.o  -lm
