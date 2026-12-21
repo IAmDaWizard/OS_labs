@@ -14,4 +14,9 @@ add_executable(lab05_main2 src/main2.c)
 target_include_directories(lab05_main2 PRIVATE include)
 target_link_libraries(lab05_main2 PRIVATE ${CMAKE_DL_LIBS})
 
+target_compile_definitions(lab05_main2 PRIVATE
+        LIB1="./$<TARGET_FILE_NAME:contract1>"
+        LIB2="./$<TARGET_FILE_NAME:contract2>"
+)
+
 add_dependencies(lab05_main2 contract1 contract2)

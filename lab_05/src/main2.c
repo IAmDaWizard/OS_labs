@@ -1,58 +1,86 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <dlfcn.h>
-
-#ifdef __APPLE__
-#define LIB1 "./libcontract1.dylib"
-#define LIB2 "./libcontract2.dylib"
-#else
-#define LIB1 "./libcontract1.so"
-#define LIB2 "./libcontract2.so"
-#endif
+#include <string.h>
 
 static float (*integral)(float, float, float);
-
 static float (*square)(float, float);
+
+static int checked_dlclose(void *handle) {
+    if (dlclose(handle) != 0) {
+        fprintf(stderr, "dlclose: %s\n", dlerror());
+        return -1;
+    }
+    return 0;
+}
 
 static void *load_library(const char *path) {
     void *handle = dlopen(path, RTLD_NOW);
     if (!handle) {
-        fprintf(stderr, "%s\n", dlerror());
+        fprintf(stderr, "dlopen: %s\n", dlerror());
         return NULL;
     }
-    integral = (float (*)(float, float, float)) dlsym(handle, "SinIntegral");
-    square = (float (*)(float, float)) dlsym(handle, "Square");
-    if (!integral || !square) {
-        fprintf(stderr, "Cannot load functions!\n");
-        dlclose(handle);
+
+    dlerror();
+    void *symbol = dlsym(handle, "SinIntegral");
+    const char *error = dlerror();
+    if (error || !symbol) {
+        fprintf(stderr, "dlsym: %s\n", error ? error : "NULL symbol");
+        checked_dlclose(handle);
         return NULL;
     }
+    memcpy(&integral, &symbol, sizeof(integral));
+
+    dlerror();
+    symbol = dlsym(handle, "Square");
+    error = dlerror();
+    if (error || !symbol) {
+        fprintf(stderr, "dlsym: %s\n", error ? error : "NULL symbol");
+        checked_dlclose(handle);
+        return NULL;
+    }
+    memcpy(&square, &symbol, sizeof(square));
+
     return handle;
 }
 
 int main(void) {
-    int command, current = 0;
+    int command, current = 0, result = EXIT_SUCCESS;
     float A, B, e;
     const char *libraries[] = {LIB1, LIB2};
     void *handle = load_library(libraries[current]);
-    if (!handle) return 1;
+    if (!handle) return EXIT_FAILURE;
 
-    while (scanf("%d", &command) == 1) {
+    int status;
+    while ((status = scanf("%d", &command)) == 1) {
         if (command == 0) {
-            dlclose(handle);
+            if (checked_dlclose(handle) == -1)
+                return EXIT_FAILURE;
             current = 1 - current;
             handle = load_library(libraries[current]);
-            if (!handle) return 1;
+            if (!handle) return EXIT_FAILURE;
             printf("Switched to library %d\n", current + 1);
         } else if (command == 1) {
-            if (scanf("%f %f %f", &A, &B, &e) != 3) break;
+            if (scanf("%f %f %f", &A, &B, &e) != 3) {
+                result = EXIT_FAILURE;
+                break;
+            }
             printf("%f\n", integral(A, B, e));
         } else if (command == 2) {
-            if (scanf("%f %f", &A, &B) != 2) break;
+            if (scanf("%f %f", &A, &B) != 2) {
+                result = EXIT_FAILURE;
+                break;
+            }
             printf("%f\n", square(A, B));
         } else {
-            printf("Invalid command!\n");
+            fprintf(stderr, "Invalid command!\n");
         }
     }
-    dlclose(handle);
-    return 0;
+
+    if (status == 0 || ferror(stdin))
+        result = EXIT_FAILURE;
+    if (checked_dlclose(handle) == -1)
+        result = EXIT_FAILURE;
+
+    return result;
 }
