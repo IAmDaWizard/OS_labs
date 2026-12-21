@@ -474,15 +474,119 @@ This guarantees that the program does not continue to the final stage until all 
 
 ## 14. Compilation
 
-The project can be compiled using:
+The project supports automated compilation using CMake.
 
-```bash
-gcc src/*.c -o main -pthread
+### Build Requirements
+
+- CMake 3.16 or later;
+- a C compiler supporting the C17 standard;
+- POSIX Threads (`pthread`).
+
+The build configuration uses the following compiler options:
+
+```text
+-std=c17
+-Wall
+-Wextra
+-Wpedantic
 ```
 
-The `-pthread` option enables the appropriate POSIX thread compilation and linking configuration.
+GNU language extensions are disabled to ensure compilation using the C17 standard.
 
----
+### Automated Build Using CMake
+
+All commands must be executed from the root directory of the `OS_labs` repository.
+
+Configure the project:
+
+```bash
+cmake -S . -B build
+```
+
+Build the laboratory work:
+
+```bash
+cmake --build build --target lab_03
+```
+
+Run the program:
+
+```bash
+./build/lab_03/lab_03 -t 4
+```
+
+For manual matrix input:
+
+```bash
+./build/lab_03/lab_03 -t 4 -m
+```
+
+### Compilation Using GCC 14
+
+To explicitly select GCC 14 as the C compiler:
+
+```bash
+cmake -S . -B build-gcc -DCMAKE_C_COMPILER=gcc-14
+cmake --build build-gcc --target lab_03
+```
+
+Run the resulting executable:
+
+```bash
+./build-gcc/lab_03/lab_03 -t 4
+```
+
+To display the actual compilation and linking commands:
+
+```bash
+cmake --build build-gcc --target lab_03 --verbose
+```
+
+### POSIX Threads Configuration
+
+The POSIX Threads dependency is configured automatically using CMake:
+
+```cmake
+find_package(Threads REQUIRED)
+target_link_libraries(lab_03 PRIVATE Threads::Threads)
+```
+
+This allows CMake to determine the appropriate platform-specific compilation and linking options required for POSIX Threads.
+
+### Manual Compilation
+
+Alternatively, the program can be compiled directly without CMake.
+
+From the `lab_03` directory:
+
+```bash
+gcc-14 -std=c17 -Wall -Wextra -Wpedantic src/*.c -o main -pthread
+```
+
+Run the program:
+
+```bash
+./main -t 4
+```
+
+### Build Verification
+
+The automated build was successfully verified in the following environment:
+
+```text
+Compiler: GNU GCC 14.4.0
+Language standard: C17
+Operating system: macOS
+Architecture: ARM64
+Build system: CMake
+```
+
+All source files were compiled and linked successfully without errors or compiler warnings.
+
+```text
+[100%] Linking C executable lab_03
+[100%] Built target lab_03
+```
 
 ## 15. Example
 

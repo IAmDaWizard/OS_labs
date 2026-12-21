@@ -15,12 +15,24 @@ int child(void) {
             sum += number;
             ptr = end;
         }
-        fprintf(stdout, "%ld\n", sum);
+        if (fprintf(stdout, "%ld\n", sum) < 0) {
+            perror("fprintf");
+            free(string);
+            return -1;
+        }
     }
     free(string);
+    if (ferror(stdin)) {
+        perror("getline");
+        return -1;
+    }
+    if (fflush(stdout) == EOF) {
+        perror("fflush");
+        return -1;
+    }
     return 0;
 }
 
 int main(void) {
-    return child();
+    return child() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

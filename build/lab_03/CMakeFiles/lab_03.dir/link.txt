@@ -1,0 +1,1 @@
+/usr/bin/cc  -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/lab_03.dir/src/main.c.o CMakeFiles/lab_03.dir/src/multiply.c.o CMakeFiles/lab_03.dir/src/worker.c.o CMakeFiles/lab_03.dir/src/matrix_fill.c.o CMakeFiles/lab_03.dir/src/matrix_spawn.c.o -o lab_03

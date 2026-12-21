@@ -1,10 +1,4 @@
-build/
-cmake-build-*/
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
 compile_commands.json
-CTestTestfile.cmake
 build.ninja
 .ninja_deps
 .ninja_log
