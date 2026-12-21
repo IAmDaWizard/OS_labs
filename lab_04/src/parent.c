@@ -1,6 +1,7 @@
 #include "../include/common.h"
 #include "../include/parent.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
@@ -12,10 +13,20 @@
 #include <time.h>
 #include <unistd.h>
 
+static int checked_close(int fd) {
+    if (close(fd) == -1) {
+        perror("close");
+        return -1;
+    }
+    return 0;
+}
+
 static int read_file_name(char *buffer, size_t buffer_size) {
     printf("Введите имя входного файла: ");
-    fflush(stdout);
-
+    if (fflush(stdout) == EOF) {
+        perror("fflush");
+        return -1;
+    }
     if (fgets(buffer, (int)buffer_size, stdin) == NULL) {
         fprintf(stderr, "Не удалось прочитать имя файла.\n");
         return -1;
@@ -40,16 +51,15 @@ static int make_child_path(const char *program_name, char *buffer,
                            size_t buffer_size) {
     const char *last_slash = strrchr(program_name, '/');
     if (last_slash == NULL) {
-        if (snprintf(buffer, buffer_size, "child") >= (int)buffer_size) {
+        int length = snprintf(buffer, buffer_size, "./child");
+        if (length < 0 || (size_t)length >= buffer_size)
             return -1;
-        }
         return 0;
     }
 
     size_t directory_length = (size_t)(last_slash - program_name + 1);
-    if (directory_length + strlen("child") + 1 > buffer_size) {
+    if (directory_length + strlen("child") + 1 > buffer_size)
         return -1;
-    }
 
     memcpy(buffer, program_name, directory_length);
     strcpy(buffer + directory_length, "child");
@@ -58,12 +68,12 @@ static int make_child_path(const char *program_name, char *buffer,
 
 static int wait_for_message(sem_t *ready, pid_t child_pid,
                             int *child_was_reaped, int *child_status) {
-    const struct timespec pause = {.tv_sec = 0, .tv_nsec = 10 * 1000 * 1000};
+    const struct timespec pause = {.tv_sec = 0, .tv_nsec = 10000000};
 
     while (1) {
-        if (sem_trywait(ready) == 0) {
+        if (sem_trywait(ready) == 0)
             return 0;
-        }
+
         if (errno != EAGAIN && errno != EINTR) {
             perror("sem_trywait");
             return -1;
@@ -72,14 +82,32 @@ static int wait_for_message(sem_t *ready, pid_t child_pid,
         pid_t result = waitpid(child_pid, child_status, WNOHANG);
         if (result == child_pid) {
             *child_was_reaped = 1;
-            fprintf(stderr, "Дочерний процесс завершился, не отправив сообщение.\n");
+
+            int status;
+            do {
+                status = sem_trywait(ready);
+            } while (status == -1 && errno == EINTR);
+
+            if (status == 0)
+                return 0;
+
+            if (errno != EAGAIN)
+                perror("sem_trywait");
+            else
+                fprintf(stderr, "Дочерний процесс завершился, не отправив сообщение.\n");
+
             return -1;
         }
+
         if (result == -1 && errno != EINTR) {
             perror("waitpid");
             return -1;
         }
-        nanosleep(&pause, NULL);
+
+        if (nanosleep(&pause, NULL) == -1 && errno != EINTR) {
+            perror("nanosleep");
+            return -1;
+        }
     }
 }
 
@@ -100,38 +128,76 @@ typedef struct {
 static int cleanup_parent(ParentResources *resources, int result) {
     if (resources->child_pid > 0 && !resources->child_was_reaped) {
         if (result != EXIT_SUCCESS) {
-            kill(resources->child_pid, SIGTERM);
+            if (kill(resources->child_pid, SIGTERM) == -1 &&
+                errno != ESRCH) {
+                perror("kill");
+                result = EXIT_FAILURE;
+            }
         }
 
-        while (waitpid(resources->child_pid, &resources->child_status, 0) == -1 &&
-               errno == EINTR) {
-        }
+        pid_t waited;
+        do {
+            waited = waitpid(resources->child_pid,
+                             &resources->child_status, 0);
+        } while (waited == -1 && errno == EINTR);
 
-        if (result == EXIT_SUCCESS &&
-            (!WIFEXITED(resources->child_status) ||
-             WEXITSTATUS(resources->child_status) != 0)) {
-            fprintf(stderr, "Дочерний процесс завершился с ошибкой.\n");
+        if (waited == -1) {
+            perror("waitpid");
+            result = EXIT_FAILURE;
+        } else {
+            resources->child_was_reaped = 1;
+        }
+    }
+
+    if (resources->child_was_reaped && result == EXIT_SUCCESS &&
+        (!WIFEXITED(resources->child_status) ||
+         WEXITSTATUS(resources->child_status) != 0)) {
+        fprintf(stderr, "Дочерний процесс завершился с ошибкой.\n");
+        result = EXIT_FAILURE;
+    }
+
+    if (resources->ready != SEM_FAILED) {
+        if (sem_close(resources->ready) == -1) {
+            perror("sem_close(ready)");
+            result = EXIT_FAILURE;
+        }
+        if (sem_unlink(resources->ready_name) == -1) {
+            perror("sem_unlink(ready)");
             result = EXIT_FAILURE;
         }
     }
 
-    if (resources->ready != SEM_FAILED) {
-        sem_close(resources->ready);
-        sem_unlink(resources->ready_name);
-    }
     if (resources->empty != SEM_FAILED) {
-        sem_close(resources->empty);
-        sem_unlink(resources->empty_name);
+        if (sem_close(resources->empty) == -1) {
+            perror("sem_close(empty)");
+            result = EXIT_FAILURE;
+        }
+        if (sem_unlink(resources->empty_name) == -1) {
+            perror("sem_unlink(empty)");
+            result = EXIT_FAILURE;
+        }
     }
+
     if (resources->shared != MAP_FAILED) {
-        munmap(resources->shared, sizeof(SharedData));
+        if (munmap(resources->shared, sizeof(SharedData)) == -1) {
+            perror("munmap");
+            result = EXIT_FAILURE;
+        }
     }
+
     if (resources->mapping_fd != -1) {
-        close(resources->mapping_fd);
-        unlink(resources->mapping_path);
+        if (checked_close(resources->mapping_fd) == -1)
+            result = EXIT_FAILURE;
+
+        if (unlink(resources->mapping_path) == -1) {
+            perror("unlink");
+            result = EXIT_FAILURE;
+        }
     }
+
     if (resources->input_fd != -1) {
-        close(resources->input_fd);
+        if (checked_close(resources->input_fd) == -1)
+            result = EXIT_FAILURE;
     }
 
     return result;
@@ -140,6 +206,7 @@ static int cleanup_parent(ParentResources *resources, int result) {
 int run_parent(const char *program_name) {
     char input_path[4096];
     char child_path[4096];
+
     ParentResources resources = {
         .mapping_path = "/tmp/lab4_mapping_XXXXXX",
         .input_fd = -1,
@@ -150,9 +217,8 @@ int run_parent(const char *program_name) {
         .child_pid = -1,
     };
 
-    if (read_file_name(input_path, sizeof(input_path)) == -1) {
+    if (read_file_name(input_path, sizeof(input_path)) == -1)
         return cleanup_parent(&resources, EXIT_FAILURE);
-    }
 
     resources.input_fd = open(input_path, O_RDONLY);
     if (resources.input_fd == -1) {
@@ -170,32 +236,49 @@ int run_parent(const char *program_name) {
         perror("mkstemp");
         return cleanup_parent(&resources, EXIT_FAILURE);
     }
+
     if (ftruncate(resources.mapping_fd, sizeof(SharedData)) == -1) {
         perror("ftruncate");
         return cleanup_parent(&resources, EXIT_FAILURE);
     }
 
-    resources.shared = mmap(NULL, sizeof(SharedData), PROT_READ | PROT_WRITE,
+    resources.shared = mmap(NULL, sizeof(SharedData),
+                            PROT_READ | PROT_WRITE,
                             MAP_SHARED, resources.mapping_fd, 0);
+
     if (resources.shared == MAP_FAILED) {
         perror("mmap");
         return cleanup_parent(&resources, EXIT_FAILURE);
     }
+
     memset(resources.shared, 0, sizeof(*resources.shared));
 
     snprintf(resources.empty_name, sizeof(resources.empty_name),
              "/lab4_empty_%ld", (long)getpid());
     snprintf(resources.ready_name, sizeof(resources.ready_name),
              "/lab4_ready_%ld", (long)getpid());
-    sem_unlink(resources.empty_name);
-    sem_unlink(resources.ready_name);
 
-    resources.empty = sem_open(resources.empty_name, O_CREAT | O_EXCL, 0600, 1);
+    if (sem_unlink(resources.empty_name) == -1 && errno != ENOENT) {
+        perror("sem_unlink(empty)");
+        return cleanup_parent(&resources, EXIT_FAILURE);
+    }
+
+    if (sem_unlink(resources.ready_name) == -1 && errno != ENOENT) {
+        perror("sem_unlink(ready)");
+        return cleanup_parent(&resources, EXIT_FAILURE);
+    }
+
+    resources.empty = sem_open(resources.empty_name, O_CREAT | O_EXCL,
+                               0600, 1);
+
     if (resources.empty == SEM_FAILED) {
         perror("sem_open(empty)");
         return cleanup_parent(&resources, EXIT_FAILURE);
     }
-    resources.ready = sem_open(resources.ready_name, O_CREAT | O_EXCL, 0600, 0);
+
+    resources.ready = sem_open(resources.ready_name, O_CREAT | O_EXCL,
+                               0600, 0);
+
     if (resources.ready == SEM_FAILED) {
         perror("sem_open(ready)");
         return cleanup_parent(&resources, EXIT_FAILURE);
@@ -214,44 +297,61 @@ int run_parent(const char *program_name) {
             perror("dup2");
             _exit(126);
         }
-        close(resources.input_fd);
+
+        if (resources.input_fd != STDIN_FILENO &&
+            checked_close(resources.input_fd) == -1)
+            _exit(126);
 
         snprintf(fd_text, sizeof(fd_text), "%d", resources.mapping_fd);
+
         execlp(child_path, "child", fd_text, resources.empty_name,
-               resources.ready_name,
-               (char *)NULL);
+               resources.ready_name, (char *)NULL);
+
         perror("exec child");
         _exit(127);
     }
 
-    close(resources.input_fd);
+    int close_result = checked_close(resources.input_fd);
     resources.input_fd = -1;
+
+    if (close_result == -1)
+        return cleanup_parent(&resources, EXIT_FAILURE);
 
     while (1) {
         if (wait_for_message(resources.ready, resources.child_pid,
                              &resources.child_was_reaped,
-                             &resources.child_status) == -1) {
+                             &resources.child_status) == -1)
             return cleanup_parent(&resources, EXIT_FAILURE);
-        }
 
-        if (resources.shared->type == MESSAGE_RESULT) {
-            printf("Строка %zu: сумма = %lld\n", resources.shared->line_number,
-                   (long long)resources.shared->sum);
-            if (sem_post(resources.empty) == -1) {
-                perror("sem_post(empty)");
-                return cleanup_parent(&resources, EXIT_FAILURE);
+        MessageType type = resources.shared->type;
+        int result = EXIT_SUCCESS;
+
+        if (type == MESSAGE_RESULT) {
+            if (printf("Строка %zu: сумма = %lld\n",
+                       resources.shared->line_number,
+                       (long long)resources.shared->sum) < 0) {
+                perror("printf");
+                result = EXIT_FAILURE;
             }
-        } else if (resources.shared->type == MESSAGE_DONE) {
-            sem_post(resources.empty);
-            return cleanup_parent(&resources, EXIT_SUCCESS);
-        } else if (resources.shared->type == MESSAGE_ERROR) {
+        } else if (type == MESSAGE_ERROR) {
             fprintf(stderr, "Ошибка в дочернем процессе: %s\n",
                     resources.shared->error_text);
-            sem_post(resources.empty);
-            return cleanup_parent(&resources, EXIT_FAILURE);
-        } else {
+            result = EXIT_FAILURE;
+        } else if (type != MESSAGE_DONE) {
             fprintf(stderr, "Получен неизвестный тип сообщения.\n");
-            sem_post(resources.empty);
+            result = EXIT_FAILURE;
+        }
+
+        if (sem_post(resources.empty) == -1) {
+            perror("sem_post(empty)");
+            result = EXIT_FAILURE;
+        }
+
+        if (type != MESSAGE_RESULT || result != EXIT_SUCCESS)
+            return cleanup_parent(&resources, result);
+
+        if (resources.child_was_reaped) {
+            fprintf(stderr, "Дочерний процесс завершился преждевременно.\n");
             return cleanup_parent(&resources, EXIT_FAILURE);
         }
     }
