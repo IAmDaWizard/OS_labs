@@ -39,7 +39,7 @@ pass `-DCMAKE_PREFIX_PATH=/path/to/prefix`.
 
 | Command | Action |
 | --- | --- |
-| `create id -1` | Create a computing node and print its process ID. |
+| `create id -1` | Insert a node at the start of the list. An optional parent value is ignored. |
 | `remove id` | Stop and remove a node. |
 | `exec id name value` | Store or replace an integer. |
 | `exec id name` | Read a value from that node's dictionary. |
@@ -72,13 +72,15 @@ quit
 
 ## Architecture and manual verification
 
-The controller maintains a list of worker processes. Each worker owns its
-dictionary and communicates directly with the controller through a ZeroMQ
-PAIR socket over local IPC. The controller polls for replies and heartbeats.
+The controller maintains one singly linked list of worker processes.
+Requests travel through the parent nodes to their destination. Replies and
+heartbeats travel back through the same chain. Each worker owns its dictionary.
+ZeroMQ PUSH and PULL sockets carry messages over local IPC.
 An unresponsive node is reported after four heartbeat periods.
 
 To check failure handling, create two nodes, enable `heartbit 1000`, and
 terminate one worker using the PID printed by `create`. After approximately
 four seconds the controller should report that node as unavailable. The other
-node should still answer dictionary requests. Removing the terminated node
-reports that it is unavailable and releases its registry entry.
+node in an independent chain should still answer dictionary requests.
+Removing a live intermediate node reconnects its successor to its parent.
+Worker termination uses SIGTERM followed by SIGKILL if the grace period expires.
