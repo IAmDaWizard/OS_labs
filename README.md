@@ -46,6 +46,10 @@ OS_labs/
 │   ├── CMakeLists.txt
 │   └── README.md
 │
+├── Complex Lab/
+│   ├── src/
+│   ├── CMakeLists.txt
+│   └── README.md
 ├── .gitignore
 ├── CMakeLists.txt
 ├── LICENSE
@@ -65,6 +69,7 @@ The exact internal structure may differ between laboratory works depending on th
 | [Lab 03](./lab_03/) | Multithreaded Matrix Multiplication | Completed |
 | [Lab 04](./lab_04/) | Memory-Mapped Files and Semaphores | Completed |
 | [Lab 05](./lab_05/) | Dynamic Libraries and Runtime Linking | Completed |
+| [Labs 06–08](./Complex%20Lab/) | Distributed Request Processing with ZeroMQ | Implemented |
 
 The list will be updated as new laboratory works are completed.
 
@@ -865,6 +870,25 @@ Linux is used when Linux-specific tools such as `strace` are required.
 POSIX programming assignments are also developed and tested on macOS where applicable.
 
 ---
+
+## Labs 06–08 — Distributed Request Processing
+
+The complex lab implements variant 6 using C17 and ZeroMQ. A controller
+manages a list of worker processes. Each worker maintains its own integer
+dictionary. The controller sends requests asynchronously and monitors worker
+availability using periodic heartbeats.
+
+The lab is optional in the root CMake project. Install the ZeroMQ development
+package and enable it with the following commands.
+
+```sh
+cmake -S . -B build-complex -DBUILD_COMPLEX_LAB=ON
+cmake --build build-complex --target complex_lab
+./build-complex/Complex\ Lab/complex_lab
+```
+
+See the [complex lab README](./Complex%20Lab/README.md) for commands,
+dependencies and manual verification.
 
 ## Building the Project
 
