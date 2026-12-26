@@ -1,0 +1,4 @@
+build/
+build-*/
+battleship.stats
+*.o
