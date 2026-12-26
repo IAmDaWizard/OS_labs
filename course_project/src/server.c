@@ -24,9 +24,13 @@ typedef struct {
 static Record records[RECORDS];
 static Player players[BS_CLIENTS];
 static Game games[GAMES];
+/* 0: absent, 1: unread, 2: read. Indexed by sender and recipient. */
+static unsigned char invites[BS_CLIENTS][BS_CLIENTS];
+static unsigned long invite_game_id;
 static int nr;
 static volatile sig_atomic_t running = 1;
 static const char *stats_path;
+static int locate(const char *name);
 static void stop(int sig) { (void)sig; running = 0; }
 static int valid_name(const char *s) {
     size_t n = strlen(s);
@@ -93,8 +97,39 @@ static void leave_game(int p) {
 }
 static void reset_player(int p) {
     if (players[p].record >= 0) leave_game(p);
+    for (int i = 0; i < BS_CLIENTS; i++) {
+        invites[p][i] = 0;
+        invites[i][p] = 0;
+    }
     players[p].record = -1;
     players[p].game = -1;
+}
+static void clear_invites(int p) {
+    for (int i = 0; i < BS_CLIENTS; i++) {
+        invites[p][i] = 0;
+        invites[i][p] = 0;
+    }
+}
+static int player_by_name(const char *name) {
+    for (int i = 0; i < BS_CLIENTS; i++)
+        if (players[i].record >= 0 && !strcmp(records[players[i].record].name, name))
+            return i;
+    return -1;
+}
+static int start_invited_game(int sender, int recipient) {
+    int i;
+    for (i = 0; i < GAMES && games[i].used; i++) {}
+    if (i == GAMES) return 0;
+    Game *a = &games[i];
+    memset(a, 0, sizeof *a);
+    if (!board_auto(&a->boards[0]) || !board_auto(&a->boards[1])) return 0;
+    do {
+        snprintf(a->name, sizeof a->name, "invite_%lu", ++invite_game_id);
+    } while (locate(a->name) >= 0);
+    a->used = 1; a->p[0] = sender; a->p[1] = recipient; a->turn = 0;
+    players[sender].game = players[recipient].game = i;
+    clear_invites(sender); clear_invites(recipient);
+    return 1;
 }
 static int locate(const char *name) {
     for (int i = 0; i < GAMES; i++)
@@ -123,6 +158,43 @@ static void dispatch(int p, const char *request, char *out) {
     if (!strcmp(cmd, "stats") && fields == 1) {
         Record *r = &records[players[p].record];
         snprintf(out, BS_TEXT, "%s: wins=%d losses=%d", r->name, r->wins, r->losses);
+    } else if (!strcmp(cmd, "invite") && fields == 2) {
+        int q = player_by_name(arg);
+        if (g >= 0) snprintf(out, BS_TEXT, "Leave your current game first.");
+        else if (q < 0 || q == p) snprintf(out, BS_TEXT, "Player unavailable.");
+        else if (players[q].game >= 0) snprintf(out, BS_TEXT, "Player is in a game.");
+        else if (invites[p][q]) snprintf(out, BS_TEXT, "Invitation already pending.");
+        else {
+            invites[p][q] = 1;
+            snprintf(out, BS_TEXT, "Invitation sent to %s.", arg);
+        }
+    } else if ((!strcmp(cmd, "invites") || !strcmp(cmd, "notifications")) && fields == 1) {
+        int unread = !strcmp(cmd, "notifications");
+        size_t pos = 0;
+        for (int i = 0; i < BS_CLIENTS; i++) {
+            if (!invites[i][p] || (unread && invites[i][p] != 1)) continue;
+            int n = unread
+                ? snprintf(out, BS_TEXT, "Invitation from %s. Use accept %s or decline %s.",
+                           records[players[i].record].name, records[players[i].record].name,
+                           records[players[i].record].name)
+                : snprintf(out + pos, BS_TEXT - pos, "%s%s", pos ? " " : "Invitations from: ",
+                           records[players[i].record].name);
+            if (n < 0 || (size_t)n >= BS_TEXT - pos) break;
+            pos += (size_t)n;
+            if (unread) { invites[i][p] = 2; break; }
+        }
+        if (!pos && !unread) snprintf(out, BS_TEXT, "No pending invitations.");
+    } else if ((!strcmp(cmd, "accept") || !strcmp(cmd, "decline")) && fields == 2) {
+        int q = player_by_name(arg);
+        if (q < 0 || !invites[q][p]) snprintf(out, BS_TEXT, "Invitation not found.");
+        else if (!strcmp(cmd, "decline")) {
+            invites[q][p] = 0;
+            snprintf(out, BS_TEXT, "Invitation declined.");
+        } else if (g >= 0 || players[q].game >= 0) {
+            snprintf(out, BS_TEXT, "Player is in a game.");
+        } else if (!start_invited_game(q, p)) {
+            snprintf(out, BS_TEXT, "Could not start game.");
+        } else snprintf(out, BS_TEXT, "Game started. Creator fires first.");
     } else if (!strcmp(cmd, "create") && fields == 2) {
         if (g >= 0) snprintf(out, BS_TEXT, "Leave your current game first.");
         else if (!valid_name(arg) || locate(arg) >= 0) snprintf(out, BS_TEXT, "Invalid or duplicate game name.");
@@ -136,6 +208,7 @@ static void dispatch(int p, const char *request, char *out) {
             a->used = 1; a->p[0] = p; a->p[1] = -1;
             snprintf(a->name, BS_NAME, "%s", arg);
             players[p].game = i;
+            clear_invites(p);
             snprintf(out, BS_TEXT, "Game %s created. Waiting for opponent.", arg);
         }
     } else if (!strcmp(cmd, "join") && fields == 2) {
@@ -146,6 +219,7 @@ static void dispatch(int p, const char *request, char *out) {
             Game *a = &games[i];
             if (!board_auto(&a->boards[1])) { snprintf(out, BS_TEXT, "Fleet placement failed."); return; }
             a->p[1] = p; a->turn = 0; players[p].game = i;
+            clear_invites(p);
             snprintf(out, BS_TEXT, "Game started. Creator fires first.");
         }
     } else if (!strcmp(cmd, "list") && fields == 1) {

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <errno.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 
@@ -46,12 +47,32 @@ static void release(void) {
     }
 }
 static void help(void) {
-    puts("Commands: create NAME | join NAME | list | show | shot A1 | stats | leave | help | quit");
+    puts("Commands: invite LOGIN | invites | accept LOGIN | decline LOGIN | create NAME | join NAME");
+    puts("          list | show | shot A1 | stats | leave | help | quit");
     puts("Boards: # ship, X hit, o miss, . unknown. Fleets are placed automatically.");
+}
+static int wait_for_input(void) {
+    if (!isatty(STDIN_FILENO)) return 1;
+    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    for (;;) {
+        int rc = poll(&input, 1, 500);
+        if (rc > 0) return 1;
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return 0;
+        }
+        char notice[BS_TEXT];
+        if (!request("notifications", notice)) return 0;
+        if (notice[0]) {
+            printf("\r\n%s\n> ", notice);
+            fflush(stdout);
+        }
+    }
 }
 int main(void) {
     char path[128], login[BS_NAME], line[BS_TEXT], reply[BS_TEXT];
     if (bus_path(path, sizeof path, ".map")) return 1;
+    if (isatty(STDIN_FILENO)) setvbuf(stdin, NULL, _IONBF, 0);
     fd = open(path, O_RDWR | O_NOFOLLOW);
     if (fd < 0) { perror("Start server first"); return 1; }
     struct stat st;
@@ -84,6 +105,7 @@ int main(void) {
     help();
     while (1) {
         printf("> "); fflush(stdout);
+        if (!wait_for_input()) break;
         if (!fgets(line, sizeof line, stdin)) break;
         if (!strchr(line, '\n') && !feof(stdin)) {
             int c; while ((c = getchar()) != '\n' && c != EOF) {}

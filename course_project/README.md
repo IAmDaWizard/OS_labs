@@ -29,11 +29,11 @@ Start the server first in one terminal:
 ./build/battleship_server
 ```
 
-Open two other terminals and run `./build/battleship_client` in each. Enter different logins. In the first client enter `create ocean`, in the second enter `join ocean`. Use `show` to inspect your fleet and the opponent's known cells. Enter `shot A1` to fire. A hit allows another shot, a miss passes the turn. The creator moves first. Fleets are placed automatically using the classic 10×10 fleet of 20 cells.
+Open two other terminals and run `./build/battleship_client` in each. Enter different logins. In the first client enter `invite Bob` (replace Bob with the second login). The second client receives a notification and enters `accept Alice` (replace Alice with the first login). The inviter fires first. Use `decline Alice` to reject an invitation and `invites` to list pending invitations. Both players must be connected and outside a game. Public games can also be created with `create ocean` and joined with `join ocean`. Use `show` to inspect your fleet and the opponent's known cells. Enter `shot A1` to fire. A hit allows another shot, a miss passes the turn. The creator moves first. Fleets are placed automatically using the classic 10×10 fleet of 20 cells.
 
-Commands are `create NAME`, `join NAME`, `list`, `show`, `shot A1`, `stats`, `leave`, `help`, and `quit`. Logins and game names contain 1–31 ASCII letters, digits, underscores or hyphens. Leaving an active game counts as a loss. Leaving a waiting game removes it. Statistics are written to `battleship.stats` in the server's working directory. Pass a different path as the server's first argument if desired.
+Commands are `invite LOGIN`, `invites`, `accept LOGIN`, `decline LOGIN`, `create NAME`, `join NAME`, `list`, `show`, `shot A1`, `stats`, `leave`, `help`, and `quit`. Logins and game names contain 1–31 ASCII letters, digits, underscores or hyphens. Leaving an active game counts as a loss. Leaving a waiting game removes it. Statistics are written to `battleship.stats` in the server's working directory. Pass a different path as the server's first argument if desired.
 
-When built as part of the root project, executables are normally under `build-gcc/course_project/`. Run both clients from any directory with the appropriate executable path.
+When built as part of the root project, executables are normally under `../build-gcc/course_project`. Run both clients from any directory with the appropriate executable path.
 
 ## Design and limits
 
@@ -46,3 +46,5 @@ The course requires a Svace analysis and a Svacer snapshot. Use the existing MAI
 ## Tests
 
 The C test checks coordinates, placement, adjacency, repeated shots, victory and fleet generation.
+
+Invitations are stored in server memory and expire when either player disconnects or enters a game. Interactive clients check for new invitations while waiting for input.
